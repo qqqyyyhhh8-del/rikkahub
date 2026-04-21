@@ -76,6 +76,7 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.AssistantAffectScope
 import me.rerere.rikkahub.data.model.replaceRegexes
+import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.toMessageNode
 import me.rerere.rikkahub.data.repository.ConversationRepository
 import me.rerere.rikkahub.data.repository.MemoryRepository
@@ -287,6 +288,14 @@ class ChatService(
         if (content.isEmptyInputMessage()) return
 
         val session = getOrCreateSession(conversationId)
+        val conversation = session.state.value
+
+        // Delegate to battle flow if in battle mode
+        if (conversation.battleMode && answer) {
+            sendBattleMessage(conversationId, content)
+            return
+        }
+
         session.getJob()?.cancel()
         val processedContent = preprocessUserInputParts(content)
 
@@ -315,6 +324,202 @@ class ChatService(
             }
         }
         session.setJob(job)
+    }
+
+    // ---- Battle Mode ----
+
+    private fun sendBattleMessage(conversationId: Uuid, content: List<UIMessagePart>) {
+        if (content.isEmptyInputMessage()) return
+
+        val session = getOrCreateSession(conversationId)
+        session.getJob()?.cancel()
+        session.cancelBattleJobs()
+        val processedContent = preprocessUserInputParts(content)
+
+        val job = appScope.launch {
+            try {
+                val currentConversation = session.state.value
+
+                val userMessage = UIMessage(
+                    role = MessageRole.USER,
+                    parts = processedContent,
+                )
+                val userNode = userMessage.toMessageNode()
+
+                val assistantMessageA = UIMessage(
+                    role = MessageRole.ASSISTANT,
+                    parts = emptyList(),
+                    modelId = currentConversation.battleModelA,
+                )
+                val assistantMessageB = UIMessage(
+                    role = MessageRole.ASSISTANT,
+                    parts = emptyList(),
+                    modelId = currentConversation.battleModelB,
+                )
+                val battleNode = MessageNode(
+                    messages = emptyList(),
+                    battleSlots = mapOf(
+                        "a" to listOf(assistantMessageA),
+                        "b" to listOf(assistantMessageB),
+                    ),
+                    battleSelectIndex = mapOf("a" to 0, "b" to 0),
+                )
+
+                val newConversation = currentConversation.copy(
+                    messageNodes = currentConversation.messageNodes + userNode + battleNode,
+                )
+                saveConversation(conversationId, newConversation)
+
+                launchBattleGeneration(conversationId, "a")
+                launchBattleGeneration(conversationId, "b")
+
+                _generationDoneFlow.emit(conversationId)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                addError(e, conversationId, title = context.getString(R.string.error_title_send_message))
+            }
+        }
+        session.setJob(job)
+    }
+
+    private fun launchBattleGeneration(conversationId: Uuid, slot: String) {
+        val session = getOrCreateSession(conversationId)
+
+        val job = appScope.launch {
+            try {
+                val settings = settingsStore.settingsFlow.first()
+                val conversation = getConversationFlow(conversationId).value
+                val modelId = if (slot == "a") conversation.battleModelA else conversation.battleModelB
+                val model = settings.findModelById(modelId ?: return@launch) ?: return@launch
+                val assistant = settings.getCurrentAssistant()
+
+                val contextMessages = conversation.currentMessagesForSlot(slot).dropLast(1)
+
+                generationHandler.generateText(
+                    settings = settings,
+                    model = model,
+                    messages = contextMessages,
+                    assistant = assistant,
+                    memories = if (assistant.useGlobalMemory) {
+                        memoryRepository.getGlobalMemories()
+                    } else {
+                        memoryRepository.getMemoriesOfAssistant(settings.assistantId.toString())
+                    },
+                    inputTransformers = buildList {
+                        addAll(inputTransformers)
+                        add(templateTransformer)
+                    },
+                    outputTransformers = outputTransformers,
+                    tools = emptyList(),
+                ).collect { chunk ->
+                    when (chunk) {
+                        is GenerationChunk.Messages -> {
+                            val lastMessage = chunk.messages.lastOrNull() ?: return@collect
+                            val updatedConversation = getConversationFlow(conversationId).value
+                                .updateBattleSlot(slot, lastMessage)
+                            updateConversation(conversationId, updatedConversation)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                if (e !is CancellationException) {
+                    e.printStackTrace()
+                    addError(e, conversationId, title = "Battle generation error (Model ${slot.uppercase()})")
+                }
+            }
+        }
+        session.setBattleJob(slot, job)
+    }
+
+    fun compareWithModel(conversationId: Uuid, messageId: Uuid, modelBId: Uuid) {
+        val session = getOrCreateSession(conversationId)
+        session.getJob()?.cancel()
+
+        val job = appScope.launch {
+            try {
+                val conversation = session.state.value
+                val settings = settingsStore.settingsFlow.first()
+
+                val nodeIndex = conversation.messageNodes.indexOfFirst { node ->
+                    node.messages.any { it.id == messageId }
+                }
+                if (nodeIndex == -1) return@launch
+
+                val node = conversation.messageNodes[nodeIndex]
+                val message = node.messages.first { it.id == messageId }
+                val originalModelId = message.modelId ?: settings.getCurrentChatModel()?.id ?: return@launch
+
+                val updatedNode = node.copy(
+                    messages = emptyList(),
+                    selectIndex = 0,
+                    battleSlots = mapOf(
+                        "a" to listOf(message),
+                        "b" to listOf(
+                            UIMessage(
+                                role = MessageRole.ASSISTANT,
+                                parts = emptyList(),
+                                modelId = modelBId,
+                            )
+                        ),
+                    ),
+                    battleSelectIndex = mapOf("a" to 0, "b" to 0),
+                )
+
+                val updatedNodes = conversation.messageNodes.toMutableList()
+                updatedNodes[nodeIndex] = updatedNode
+
+                val updatedConversation = conversation.copy(
+                    messageNodes = updatedNodes,
+                    battleMode = true,
+                    battleModelA = originalModelId,
+                    battleModelB = modelBId,
+                )
+                saveConversation(conversationId, updatedConversation)
+
+                launchBattleGeneration(conversationId, "b")
+
+                _generationDoneFlow.emit(conversationId)
+            } catch (e: Exception) {
+                addError(e, conversationId, title = context.getString(R.string.error_title_generation))
+            }
+        }
+        session.setJob(job)
+    }
+
+    fun switchToDirectMode(conversationId: Uuid, selectedSlot: String) {
+        val session = getOrCreateSession(conversationId)
+        session.cancelBattleJobs()
+
+        appScope.launch {
+            val conversation = session.state.value
+            val selectedModelId = if (selectedSlot == "a") conversation.battleModelA else conversation.battleModelB
+
+            val updatedConversation = conversation.copy(
+                battleMode = false,
+                battleModelA = null,
+                battleModelB = null,
+            )
+
+            if (selectedModelId != null) {
+                val settings = settingsStore.settingsFlow.first()
+                val assistant = settings.getCurrentAssistant()
+                settingsStore.update { s ->
+                    s.copy(
+                        assistants = s.assistants.map {
+                            if (it.id == assistant.id) it.copy(chatModelId = selectedModelId) else it
+                        }
+                    )
+                }
+            }
+
+            saveConversation(conversationId, updatedConversation)
+        }
+    }
+
+    fun regenerateBattleSlot(conversationId: Uuid, slot: String) {
+        val session = getOrCreateSession(conversationId)
+        session.cancelBattleJob(slot)
+        launchBattleGeneration(conversationId, slot)
     }
 
     private fun preprocessUserInputParts(parts: List<UIMessagePart>): List<UIMessagePart> {
@@ -1240,7 +1445,12 @@ class ChatService(
 
     // 停止当前会话生成任务（不清理会话缓存）
     suspend fun stopGeneration(conversationId: Uuid) {
-        val job = sessions[conversationId]?.getJob() ?: return
+        val session = sessions[conversationId] ?: return
+
+        // Stop battle jobs if any
+        session.cancelBattleJobs()
+
+        val job = session.getJob() ?: return
         job.cancel()
         runCatching { job.join() }
 
