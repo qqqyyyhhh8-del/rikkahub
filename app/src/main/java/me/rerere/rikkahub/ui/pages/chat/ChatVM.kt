@@ -300,6 +300,33 @@ class ChatVM(
         chatService.regenerateAtMessage(_conversationId, message, regenerateAssistantMsg)
     }
 
+    fun compareWithModel(messageId: Uuid, modelBId: Uuid) {
+        analytics.logEvent("ai_compare_with_model", null)
+        chatService.compareWithModel(_conversationId, messageId, modelBId)
+    }
+
+    fun switchToDirectMode(selectedSlot: String) {
+        analytics.logEvent("ai_switch_to_direct", null)
+        chatService.switchToDirectMode(_conversationId, selectedSlot)
+    }
+
+    fun regenerateBattleSlot(slot: String) {
+        analytics.logEvent("ai_regenerate_battle_slot", null)
+        chatService.regenerateBattleSlot(_conversationId, slot)
+    }
+
+    fun setBattleModel(slot: String, model: Model) {
+        viewModelScope.launch {
+            val conversation = conversation.value
+            val updatedConversation = if (slot == "a") {
+                conversation.copy(battleModelA = model.id)
+            } else {
+                conversation.copy(battleModelB = model.id)
+            }
+            chatService.saveConversation(_conversationId, updatedConversation)
+        }
+    }
+
     fun handleToolApproval(
         toolCallId: String,
         approved: Boolean,
