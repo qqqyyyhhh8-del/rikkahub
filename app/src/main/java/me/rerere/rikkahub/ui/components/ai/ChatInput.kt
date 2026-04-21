@@ -170,6 +170,11 @@ fun ChatInput(
     onCancelClick: () -> Unit,
     onSendClick: () -> Unit,
     onLongSendClick: () -> Unit,
+    battleMode: Boolean = false,
+    battleModelA: Uuid? = null,
+    battleModelB: Uuid? = null,
+    onUpdateBattleModelA: ((Model) -> Unit)? = null,
+    onUpdateBattleModelB: ((Model) -> Unit)? = null,
 ) {
     val toaster = LocalToaster.current
     val assistant = settings.getCurrentAssistant()
@@ -424,17 +429,42 @@ fun ChatInput(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             // Model Picker
-                            ModelSelector(
-                                modelId = assistant.chatModelId ?: settings.chatModelId,
-                                providers = settings.providers,
-                                onSelect = {
-                                    onUpdateChatModel(it)
-                                    dismissExpand()
-                                },
-                                type = ModelType.CHAT,
-                                onlyIcon = true,
-                                modifier = Modifier,
-                            )
+                            if (battleMode) {
+                                ModelSelector(
+                                    modelId = battleModelA,
+                                    providers = settings.providers,
+                                    onSelect = {
+                                        onUpdateBattleModelA?.invoke(it)
+                                        dismissExpand()
+                                    },
+                                    type = ModelType.CHAT,
+                                    onlyIcon = true,
+                                    modifier = Modifier,
+                                )
+                                ModelSelector(
+                                    modelId = battleModelB,
+                                    providers = settings.providers,
+                                    onSelect = {
+                                        onUpdateBattleModelB?.invoke(it)
+                                        dismissExpand()
+                                    },
+                                    type = ModelType.CHAT,
+                                    onlyIcon = true,
+                                    modifier = Modifier,
+                                )
+                            } else {
+                                ModelSelector(
+                                    modelId = assistant.chatModelId ?: settings.chatModelId,
+                                    providers = settings.providers,
+                                    onSelect = {
+                                        onUpdateChatModel(it)
+                                        dismissExpand()
+                                    },
+                                    type = ModelType.CHAT,
+                                    onlyIcon = true,
+                                    modifier = Modifier,
+                                )
+                            }
 
                             // Search
                             val enableSearchMsg = stringResource(R.string.web_search_enabled)
