@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.model.Conversation
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.uuid.Uuid
 
@@ -29,8 +30,9 @@ class ConversationSession(
 
     // 生成任务（内聚在 session 中）
     private val _generationJob = MutableStateFlow<Job?>(null)
+    private val _battleJobs = ConcurrentHashMap<String, Job>()
     val generationJob: StateFlow<Job?> = _generationJob.asStateFlow()
-    val isGenerating: Boolean get() = _generationJob.value?.isActive == true
+    val isGenerating: Boolean get() = _generationJob.value?.isActive == true || _battleJobs.values.any { it.isActive }
     val isInUse: Boolean get() = refCount.get() > 0 || isGenerating
 
     // 空闲检查任务
@@ -79,6 +81,29 @@ class ConversationSession(
 
     fun getJob(): Job? = _generationJob.value
 
+    fun setBattleJob(slot: String, job: Job) {
+        _battleJobs[slot]?.cancel()
+        _battleJobs[slot] = job
+        job.invokeOnCompletion {
+            _battleJobs.remove(slot)
+            if (refCount.get() <= 0 && !isGenerating) {
+                scheduleIdleCheck()
+            }
+        }
+    }
+
+    fun getBattleJob(slot: String): Job? = _battleJobs[slot]
+
+    fun cancelBattleJobs() {
+        _battleJobs.values.forEach { it.cancel() }
+        _battleJobs.clear()
+    }
+
+    fun cancelBattleJob(slot: String) {
+        _battleJobs[slot]?.cancel()
+        _battleJobs.remove(slot)
+    }
+
     private fun scheduleIdleCheck() {
         idleCheckJob?.cancel()
         idleCheckJob = scope.launch {
@@ -97,6 +122,7 @@ class ConversationSession(
     fun cleanup() {
         _generationJob.value?.cancel()
         _generationJob.value = null
+        cancelBattleJobs()
         idleCheckJob?.cancel()
         idleCheckJob = null
     }
