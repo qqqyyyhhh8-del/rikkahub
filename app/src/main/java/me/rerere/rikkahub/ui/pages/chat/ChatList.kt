@@ -95,6 +95,7 @@ import me.rerere.rikkahub.data.datastore.getAssistantById
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.service.ChatError
+import me.rerere.rikkahub.ui.components.message.BattleChatMessage
 import me.rerere.rikkahub.ui.components.message.ChatMessage
 import me.rerere.rikkahub.ui.components.ui.ErrorCardsDisplay
 import me.rerere.rikkahub.ui.components.ui.ListSelectableItem
@@ -133,6 +134,9 @@ fun ChatList(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
+    onRegenerateBattleSlot: ((String) -> Unit)? = null,
+    onSwitchToDirect: ((String) -> Unit)? = null,
+    onCompareWithModel: ((UIMessage) -> Unit)? = null,
 ) {
     AnimatedContent(
         targetState = previewMode,
@@ -173,6 +177,9 @@ fun ChatList(
                 onToolApproval = onToolApproval,
                 onToolAnswer = onToolAnswer,
                 onToggleFavorite = onToggleFavorite,
+                onRegenerateBattleSlot = onRegenerateBattleSlot,
+                onSwitchToDirect = onSwitchToDirect,
+                onCompareWithModel = onCompareWithModel,
             )
         }
     }
@@ -201,6 +208,9 @@ private fun ChatListNormal(
     onToolApproval: ((toolCallId: String, approved: Boolean, reason: String) -> Unit)? = null,
     onToolAnswer: ((toolCallId: String, answer: String) -> Unit)? = null,
     onToggleFavorite: ((MessageNode) -> Unit)? = null,
+    onRegenerateBattleSlot: ((String) -> Unit)? = null,
+    onSwitchToDirect: ((String) -> Unit)? = null,
+    onCompareWithModel: ((UIMessage) -> Unit)? = null,
 ) {
     val scope = rememberCoroutineScope()
     val loadingState by rememberUpdatedState(loading)
@@ -312,42 +322,64 @@ private fun ChatListNormal(
                         selectedKeys = selectedItems,
                         enabled = selecting,
                     ) {
-                        ChatMessage(
-                            node = node,
-                            model = node.currentMessage.modelId?.let { settings.findModelById(it) },
-                            assistant = settings.getAssistantById(conversation.assistantId),
-                            loading = loading && index == conversation.messageNodes.lastIndex,
-                            onRegenerate = {
-                                onRegenerate(node.currentMessage)
-                            },
-                            onEdit = {
-                                onEdit(node.currentMessage)
-                            },
-                            onFork = {
-                                onForkMessage(node.currentMessage)
-                            },
-                            onDelete = {
-                                onDelete(node.currentMessage)
-                            },
-                            onShare = {
-                                selecting = true  // 使用 CoroutineScope 延迟状态更新
-                                selectedItems.clear()
-                                selectedItems.addAll(conversation.messageNodes.map { it.id }
-                                    .subList(0, conversation.messageNodes.indexOf(node) + 1))
-                            },
-                            onUpdate = {
-                                onUpdateMessage(it)
-                            },
-                            isFavorite = node.isFavorite,
-                            onToggleFavorite = {
-                                onToggleFavorite?.invoke(node)
-                            },
-                            onTranslate = onTranslate,
-                            onClearTranslation = onClearTranslation,
-                            onToolApproval = onToolApproval,
-                            onToolAnswer = onToolAnswer,
-                            lastMessage = index == conversation.messageNodes.lastIndex,
-                        )
+                        if (node.hasBattleSlots) {
+                            BattleChatMessage(
+                                node = node,
+                                modelA = conversation.battleModelA?.let { settings.findModelById(it) },
+                                modelB = conversation.battleModelB?.let { settings.findModelById(it) },
+                                loading = loading && index == conversation.messageNodes.lastIndex,
+                                assistant = settings.getAssistantById(conversation.assistantId),
+                                lastMessage = index == conversation.messageNodes.lastIndex,
+                                onRegenerate = { slot -> onRegenerateBattleSlot?.invoke(slot) },
+                                onSwitchToDirect = { slot -> onSwitchToDirect?.invoke(slot) },
+                                onUpdate = { onUpdateMessage(it) },
+                                onFork = { },
+                                onEdit = { },
+                                onShare = { },
+                                onDelete = { },
+                                isFavorite = node.isFavorite,
+                                onToggleFavorite = { onToggleFavorite?.invoke(node) },
+                                onTranslate = onTranslate,
+                                onClearTranslation = onClearTranslation,
+                            )
+                        } else {
+                            ChatMessage(
+                                node = node,
+                                model = node.currentMessage.modelId?.let { settings.findModelById(it) },
+                                assistant = settings.getAssistantById(conversation.assistantId),
+                                loading = loading && index == conversation.messageNodes.lastIndex,
+                                onRegenerate = {
+                                    onRegenerate(node.currentMessage)
+                                },
+                                onEdit = {
+                                    onEdit(node.currentMessage)
+                                },
+                                onFork = {
+                                    onForkMessage(node.currentMessage)
+                                },
+                                onDelete = {
+                                    onDelete(node.currentMessage)
+                                },
+                                onShare = {
+                                    selecting = true  // 使用 CoroutineScope 延迟状态更新
+                                    selectedItems.clear()
+                                    selectedItems.addAll(conversation.messageNodes.map { it.id }
+                                        .subList(0, conversation.messageNodes.indexOf(node) + 1))
+                                },
+                                onUpdate = {
+                                    onUpdateMessage(it)
+                                },
+                                isFavorite = node.isFavorite,
+                                onToggleFavorite = {
+                                    onToggleFavorite?.invoke(node)
+                                },
+                                onTranslate = onTranslate,
+                                onClearTranslation = onClearTranslation,
+                                onToolApproval = onToolApproval,
+                                onToolAnswer = onToolAnswer,
+                                lastMessage = index == conversation.messageNodes.lastIndex,
+                            )
+                        }
                     }
                 }
             }
