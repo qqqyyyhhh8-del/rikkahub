@@ -2,12 +2,20 @@ package me.rerere.rikkahub.ui.pages.chat
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
@@ -29,11 +37,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -264,8 +276,19 @@ private fun ChatPageContent(
                     bigScreen = bigScreen,
                     drawerState = drawerState,
                     previewMode = previewMode,
-                    onNewChat = {
-                        navigateToChatPage(navController)
+                    onNewChat = { isBattle ->
+                        if (isBattle) {
+                            val newId = Uuid.random()
+                            navigateToChatPage(navController, chatId = newId)
+                            vm.updateConversation(
+                                Conversation.ofId(
+                                    id = newId,
+                                    assistantId = setting.getCurrentAssistant().id,
+                                ).copy(battleMode = true)
+                            )
+                        } else {
+                            navigateToChatPage(navController)
+                        }
                     },
                     onClickMenu = {
                         previewMode = !previewMode
@@ -348,6 +371,11 @@ private fun ChatPageContent(
                     onCompressContext = { additionalPrompt, targetTokens, keepRecentMessages ->
                         vm.handleCompressContext(additionalPrompt, targetTokens, keepRecentMessages)
                     },
+                    battleMode = conversation.battleMode,
+                    battleModelA = conversation.battleModelA,
+                    battleModelB = conversation.battleModelB,
+                    onUpdateBattleModelA = { vm.setBattleModel("a", it) },
+                    onUpdateBattleModelB = { vm.setBattleModel("b", it) },
                 )
             },
             containerColor = Color.Transparent,
@@ -421,11 +449,17 @@ private fun ChatPageContent(
                 onToggleFavorite = { node ->
                     vm.toggleMessageFavorite(node)
                 },
+                onRegenerateBattleSlot = { slot -> vm.regenerateBattleSlot(slot) },
+                onSwitchToDirect = { slot -> vm.switchToDirectMode(slot) },
+                onCompareWithModel = { message ->
+                    // TODO: wire model selector dialog for compare
+                },
             )
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TopBar(
     settings: Settings,
@@ -434,7 +468,7 @@ private fun TopBar(
     bigScreen: Boolean,
     previewMode: Boolean,
     onClickMenu: () -> Unit,
-    onNewChat: () -> Unit,
+    onNewChat: (Boolean) -> Unit,
     onUpdateTitle: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -501,12 +535,45 @@ private fun TopBar(
                 Icon(if (previewMode) HugeIcons.Cancel01 else HugeIcons.LeftToRightListBullet, "Chat Options")
             }
 
-            IconButton(
-                onClick = {
-                    onNewChat()
+            Box {
+                var showBattleMenu by remember { mutableStateOf(false) }
+                val haptic = LocalHapticFeedback.current
+
+                Icon(
+                    HugeIcons.MessageAdd01,
+                    "New Message",
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = { onNewChat(false) },
+                            onLongClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                showBattleMenu = true
+                            },
+                        )
+                        .padding(12.dp)
+                        .size(24.dp),
+                )
+
+                DropdownMenu(
+                    expanded = showBattleMenu,
+                    onDismissRequest = { showBattleMenu = false },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Direct") },
+                        onClick = {
+                            showBattleMenu = false
+                            onNewChat(false)
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Battle") },
+                        onClick = {
+                            showBattleMenu = false
+                            onNewChat(true)
+                        }
+                    )
                 }
-            ) {
-                Icon(HugeIcons.MessageAdd01, "New Message")
             }
         },
     )
