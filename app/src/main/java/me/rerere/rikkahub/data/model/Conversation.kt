@@ -25,7 +25,10 @@ data class Conversation(
     @Serializable(with = InstantSerializer::class)
     val updateAt: Instant = Instant.now(),
     @Transient
-    val newConversation: Boolean = false
+    val newConversation: Boolean = false,
+    val battleMode: Boolean = false,
+    val battleModelA: Uuid? = null,
+    val battleModelB: Uuid? = null,
 ) {
     val files: List<Uri>
         get() = messageNodes
@@ -83,6 +86,46 @@ data class Conversation(
         )
     }
 
+    fun currentMessagesForSlot(slot: String): List<UIMessage> {
+        return messageNodes.mapNotNull { node ->
+            if (node.hasBattleSlots) {
+                node.getBattleMessage(slot)
+            } else {
+                node.messages.getOrNull(node.selectIndex)
+            }
+        }
+    }
+
+    fun updateBattleSlot(slot: String, message: UIMessage): Conversation {
+        val newNodes = this.messageNodes.toMutableList()
+        val lastNode = newNodes.lastOrNull() ?: return this
+
+        val slotMessages = lastNode.battleSlots[slot]?.toMutableList() ?: mutableListOf()
+
+        if (slotMessages.any { it.id == message.id }) {
+            slotMessages[slotMessages.indexOfFirst { it.id == message.id }] = message
+        } else {
+            slotMessages.add(message)
+        }
+
+        val newBattleSlots = lastNode.battleSlots.toMutableMap()
+        newBattleSlots[slot] = slotMessages
+
+        val newBattleSelectIndex = lastNode.battleSelectIndex.toMutableMap()
+        if (!newBattleSelectIndex.containsKey(slot)) {
+            newBattleSelectIndex[slot] = slotMessages.lastIndex
+        } else if (slotMessages.size > (lastNode.battleSlots[slot]?.size ?: 0)) {
+            newBattleSelectIndex[slot] = slotMessages.lastIndex
+        }
+
+        newNodes[newNodes.lastIndex] = lastNode.copy(
+            battleSlots = newBattleSlots,
+            battleSelectIndex = newBattleSelectIndex,
+        )
+
+        return this.copy(messageNodes = newNodes)
+    }
+
     companion object {
         fun ofId(
             id: Uuid,
@@ -105,7 +148,17 @@ data class MessageNode(
     val selectIndex: Int = 0,
     @Transient
     val isFavorite: Boolean = false,
+    val battleSlots: Map<String, List<UIMessage>> = emptyMap(),
+    val battleSelectIndex: Map<String, Int> = emptyMap(),
 ) {
+    fun getBattleMessage(slot: String): UIMessage? {
+        val messages = battleSlots[slot] ?: return null
+        val index = battleSelectIndex[slot] ?: 0
+        return messages.getOrNull(index)
+    }
+
+    val hasBattleSlots: Boolean get() = battleSlots.isNotEmpty()
+
     val currentMessage get() = if (messages.isEmpty() || selectIndex !in messages.indices) {
         throw IllegalStateException("MessageNode has no valid current message: messages.size=${messages.size}, selectIndex=$selectIndex")
     } else {
