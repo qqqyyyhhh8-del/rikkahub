@@ -45,6 +45,7 @@ import me.rerere.hugeicons.stroke.Copy01
 import me.rerere.hugeicons.stroke.Delete01
 import me.rerere.hugeicons.stroke.Edit01
 import me.rerere.hugeicons.stroke.FavouriteCircle
+import me.rerere.hugeicons.stroke.GitCompare
 import me.rerere.hugeicons.stroke.GitFork
 import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Refresh03
@@ -235,6 +236,7 @@ fun ChatMessageActionsSheet(
     isFavorite: Boolean = false,
     onToggleFavorite: (() -> Unit)? = null,
     onWebViewPreview: () -> Unit,
+    onCompareWithModel: (() -> Unit)? = null,
     onDismissRequest: () -> Unit
 ) {
     ModalBottomSheet(
@@ -385,6 +387,34 @@ fun ChatMessageActionsSheet(
                         text = stringResource(R.string.create_fork),
                         style = MaterialTheme.typography.titleMedium,
                     )
+                }
+            }
+
+            if (onCompareWithModel != null) {
+                Card(
+                    onClick = {
+                        onDismissRequest()
+                        onCompareWithModel()
+                    },
+                    shape = MaterialTheme.shapes.medium,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier
+                            .padding(16.dp)
+                            .fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = HugeIcons.GitCompare,
+                            contentDescription = null,
+                            modifier = Modifier.padding(4.dp)
+                        )
+                        Text(
+                            text = "Compare with Model",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
                 }
             }
 
